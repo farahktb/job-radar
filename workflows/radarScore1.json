@@ -1,0 +1,425 @@
+{
+ "id": "radarScore1",
+ "name": "1 - Score and save offers",
+ "nodes": [
+  {
+   "id": "receive-offers",
+   "name": "Receive offers",
+   "type": "n8n-nodes-base.executeWorkflowTrigger",
+   "typeVersion": 1.1,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "inputSource": "passthrough"
+   }
+  },
+  {
+   "id": "create-table-if-missing",
+   "name": "Create table if missing",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "resource": "table",
+    "operation": "create",
+    "tableName": "job_offers",
+    "columns": {
+     "column": [
+      {
+       "name": "key",
+       "type": "string"
+      },
+      {
+       "name": "title",
+       "type": "string"
+      },
+      {
+       "name": "company",
+       "type": "string"
+      },
+      {
+       "name": "location",
+       "type": "string"
+      },
+      {
+       "name": "url",
+       "type": "string"
+      },
+      {
+       "name": "source",
+       "type": "string"
+      },
+      {
+       "name": "duration",
+       "type": "string"
+      },
+      {
+       "name": "start_date",
+       "type": "string"
+      },
+      {
+       "name": "skills",
+       "type": "string"
+      },
+      {
+       "name": "reasons",
+       "type": "string"
+      },
+      {
+       "name": "status",
+       "type": "string"
+      },
+      {
+       "name": "found_at",
+       "type": "string"
+      },
+      {
+       "name": "sent",
+       "type": "string"
+      },
+      {
+       "name": "applied_at",
+       "type": "string"
+      },
+      {
+       "name": "followed",
+       "type": "string"
+      },
+      {
+       "name": "score",
+       "type": "number"
+      }
+     ]
+    },
+    "options": {
+     "createIfNotExists": true
+    }
+   },
+   "executeOnce": true
+  },
+  {
+   "id": "score-offers",
+   "name": "Score offers",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    540,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// ====== CHANGE YOUR PREFERENCES HERE ======\nconst MIN_SCORE = 40;            // offers under this score are not saved\nconst ROLES = [                  // first match wins\n  [/\\b(data|big data|analytics) engineer|ingenieur\\w* (data|de donnees|big data)|data engineering|\\betl\\b/, 40, 'data engineering role'],\n  [/\\b(ai|ml|machine learning|mlops|deep learning) engineer|ingenieur\\w* (ia|ai|machine learning|mlops)|\\bmlops\\b/, 40, 'AI engineering role'],\n  [/data scien|machine learning|deep learning|computer vision|\\bllm\\b|\\bnlp\\b|intelligence artificielle|artificial intelligence|\\bia\\b|\\bai\\b/, 32, 'AI / data science role'],\n  [/data analy|business intelligence|\\bbi\\b|analyste? (de )?donnees|\\bdata\\b|donnees/, 26, 'data role'],\n];\nconst INTERN = /\\b(stage|stagiaire|pfe|intern|interns|internship|praktikum|praktikant\\w*|trainee)\\b|fin d.etudes/;\nconst SKILLS = ['python','sql','docker','etl','airflow','spark','kafka','mlflow','prefect','fastapi','pytorch','tensorflow','keras','power bi','git','azure','aws','gcp','yolo','opencv','iot'];\nconst GOOD_PLACES = /maroc|morocco|rabat|casablanca|tanger|kenitra|marrakech|france|paris|toulouse|lyon|canada|montreal|quebec|toronto|belgi|luxembourg|remote|teletravail/;   // the 4 countries below always count\n// ==========================================\nconst plain = s => String(s ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\s+/g,' ').trim();\nconst MAIN = [['morocco','Morocco'],['france','France'],['canada','Canada'],['usa','USA']];\nconst countriesOf = r => { const raw=String(r.location??''), t=plain(raw), c=[];\n  if (/maroc|morocco|casablanca|\\brabat\\b|\\bsale\\b|tanger|tangier|kenitra|marrakech|\\bfes\\b|agadir|meknes|oujda|mohammedia|bouskoura|nouaceur|temara|skhirat|benguerir/.test(t)) c.push('morocco');\n  if (/france|\\bparis\\b(?!, tx)|\\blyon\\b|toulouse|\\blille\\b|marseille|bordeaux|nantes|grenoble|rennes|strasbourg|montpellier|sophia antipolis|la defense/.test(t)) c.push('france');\n  if (/canada|montreal|quebec|toronto|vancouver|ottawa|calgary|edmonton|, (on|qc|bc|ab)\\b/.test(t)) c.push('canada');\n  if (/\\b(usa|u\\.s\\.a?|united states|etats-unis|new york|nyc|san francisco|silicon valley)\\b/.test(t) || /,\\s(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\\b/.test(raw)) c.push('usa');\n  if (!c.length && /\\.ma$|rekrute|emploi-public|marocannonces/.test(plain(r.source))) c.push('morocco');\n  return c.length ? c : ['other']; };\nconst isIntern = r => /(^| · )internship( ·|$)/.test(r.reasons ?? '');\n// The same offer is often listed twice under two company names: keep one\nconst unique = rows => { const m=new Map();\n  for (const r of rows) { const k=plain(r.title)+'|'+plain(r.location), o=m.get(k);\n    if (!o || (o.status==='new' && (r.status!=='new' || String(r.company).length<String(o.company).length))) m.set(k,r); }\n  return [...m.values()]; };\n\nconst norm = s => String(s ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\s+/g,' ').trim();\nconst has = (t,w) => new RegExp('(^|[^a-z0-9])'+w+'($|[^a-z0-9])').test(t);\nconst seen = new Set(), out = [];\nfor (const item of $('Receive offers').all()) {\n  const o = item.json; if (!o.title) continue;\n  const title = norm(o.title), place = norm(o.location), all = norm([o.title,o.skills,o.duration,o.start_date,o.description].join(' '));\n  const key = norm([o.title,o.company,o.location].join('|')).slice(0,250);\n  if (seen.has(key)) continue; seen.add(key);\n  let score = 0; const why = [];\n  const role = ROLES.find(r => r[0].test(title)); if (!role) continue;\n  score += role[1]; why.push(role[2]);\n  // The email subject counts too, e.g. \"Stage data - 5 new jobs\"\n  const intern = INTERN.test(title) || INTERN.test(norm(o.job_type)) || INTERN.test(norm(o.context));\n  if (intern) { score += 30; why.push('internship'); } else why.push('not clearly an internship');\n  const skills = SKILLS.filter(s => has(all,s)); score += Math.min(15, skills.length*4); if (skills.length) why.push('skills: '+skills.join(', '));\n  const main = countriesOf(o).some(c => c!=='other');\n  if (main || GOOD_PLACES.test(place) || o.remote === true) { score += 10; why.push('good location'); }\n  if (/\\b[56]\\s*(a 6 )?(mois|months)\\b/.test(all)) { score += 3; why.push('5-6 months'); }\n  if (/fevrier|february|\\bfeb\\b|(winter|spring) 2027/.test(all)) { score += 5; why.push('starts around February'); }\n  else if (/(summer|fall) 2027|ete 2027/.test(all)) { score -= 10; why.push('starts later than February'); }\n  const years = !intern && all.match(/\\b([3-9]|1\\d)\\s*\\+?\\s*(years|ans)\\b/); if (years) { score -= 15; why.push('asks for '+years[1]+'+ years'); }\n  if (/\\b(senior|lead|head|principal|staff|manager|director)\\b/.test(title)) { score -= 40; why.push('senior role'); }\n  if (/deutsch|german (c1|b2|language)|fluent (in )?german/.test(all)) { score -= 20; why.push('German probably required'); }\n  if (!intern) score = Math.min(score, 70);\n  score = Math.max(0, Math.min(100, score)); if (score < MIN_SCORE) continue;\n\n  const s = v => String(v ?? '').slice(0,1000);\n  out.push({json:{row:{key,title:s(o.title),company:s(o.company),location:s(o.location),url:/^https?:\\/\\//i.test(o.url||'')?String(o.url).slice(0,2000):'',source:s(o.source),duration:s(o.duration),start_date:s(o.start_date),skills:skills.join(', '),reasons:why.join(' · '),status:'new',found_at:new Date().toISOString(),sent:'',applied_at:'',followed:'',score},\n    detail:{key,published_at:o.published_at||'',precision:o.published_at?(o.precision||'day'):'',reposted:'',apply_url:/^https?:\\/\\//i.test(o.url||'')?String(o.url).slice(0,2000):'',email:(String(o.description??'').match(/[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+/g)??[]).find(e=>!/noreply|no-reply|privacy|dpo@|rgpd|gdpr|accommodat|accessib|example\\./i.test(e))??'',description:String(o.description??'').replace(/\\s+/g,' ').trim().slice(0,5000)}}});\n}\nreturn out;"
+   }
+  },
+  {
+   "id": "only-new-offers",
+   "name": "Only new offers",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    980,
+    0
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "rowNotExists",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "job_offers"
+    },
+    "matchType": "allConditions",
+    "filters": {
+     "conditions": [
+      {
+       "keyName": "key",
+       "condition": "eq",
+       "keyValue": "={{ $json.key }}"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "save-offer",
+   "name": "Save offer",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    1200,
+    0
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "insert",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "job_offers"
+    },
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "value": null,
+     "matchingColumns": [],
+     "schema": []
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "note-1",
+   "name": "Note 1",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    0,
+    -500
+   ],
+   "parameters": {
+    "content": "## Scoring\nOpen **Score offers** to change the roles, skills and places.\n\nThe score uses clear rules, not AI, so you always see why an offer was chosen.",
+    "width": 420,
+    "height": 240
+   }
+  },
+  {
+   "id": "create-details-table",
+   "name": "Create details table",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    440,
+    -200
+   ],
+   "parameters": {
+    "resource": "table",
+    "operation": "create",
+    "tableName": "offer_details",
+    "columns": {
+     "column": [
+      {
+       "name": "key",
+       "type": "string"
+      },
+      {
+       "name": "published_at",
+       "type": "string"
+      },
+      {
+       "name": "precision",
+       "type": "string"
+      },
+      {
+       "name": "reposted",
+       "type": "string"
+      },
+      {
+       "name": "apply_url",
+       "type": "string"
+      },
+      {
+       "name": "email",
+       "type": "string"
+      },
+      {
+       "name": "description",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {
+     "createIfNotExists": true
+    }
+   },
+   "executeOnce": true
+  },
+  {
+   "id": "offer-row",
+   "name": "Offer row",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    760,
+    0
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().map(i=>({json:i.json.row}));"
+   }
+  },
+  {
+   "id": "get-details",
+   "name": "Get details",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    760,
+    260
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "get",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "offer_details"
+    },
+    "returnAll": true
+   },
+   "alwaysOutputData": true,
+   "executeOnce": true
+  },
+  {
+   "id": "details-to-save",
+   "name": "Details to save",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    980,
+    260
+   ],
+   "parameters": {
+    "jsCode": "// Keeps the most exact publication time we have seen for each offer\nconst RANK={minute:3,hour:2,day:1}, have=new Map($input.all().map(i=>i.json).filter(r=>r.key).map(r=>[r.key,r])), out=[];\nfor (const {json:{detail:n}} of $('Score offers').all()) {\n  const o=have.get(n.key); if (!o) { out.push({json:n}); continue; }\n  const later=o.published_at&&n.published_at ? new Date(n.published_at)-new Date(o.published_at) : 0;\n  const again=later>2.5*864e5;                                        // the company published it again\n  const exact=(RANK[n.precision]??0)>(RANK[o.precision]??0);\n  const m={key:n.key, published_at:o.published_at??'', precision:o.precision??'', reposted:o.reposted??'', apply_url:o.apply_url||n.apply_url, email:o.email||n.email, description:o.description||n.description};\n  if (again||exact) { m.published_at=n.published_at; m.precision=n.precision; }\n  if (again) { m.reposted='yes'; m.apply_url=n.apply_url||m.apply_url; }\n  if (Object.keys(m).some(k=>m[k]!==(o[k]??''))) out.push({json:m});\n}\nreturn out;"
+   }
+  },
+  {
+   "id": "save-details",
+   "name": "Save details",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    1200,
+    260
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "upsert",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "offer_details"
+    },
+    "matchType": "allConditions",
+    "filters": {
+     "conditions": [
+      {
+       "keyName": "key",
+       "condition": "eq",
+       "keyValue": "={{ $json.key }}"
+      }
+     ]
+    },
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "value": null,
+     "matchingColumns": [],
+     "schema": []
+    },
+    "options": {}
+   }
+  }
+ ],
+ "connections": {
+  "Receive offers": {
+   "main": [
+    [
+     {
+      "node": "Create table if missing",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Create table if missing": {
+   "main": [
+    [
+     {
+      "node": "Create details table",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Score offers": {
+   "main": [
+    [
+     {
+      "node": "Offer row",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Get details",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Only new offers": {
+   "main": [
+    [
+     {
+      "node": "Save offer",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Create details table": {
+   "main": [
+    [
+     {
+      "node": "Score offers",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Offer row": {
+   "main": [
+    [
+     {
+      "node": "Only new offers",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Get details": {
+   "main": [
+    [
+     {
+      "node": "Details to save",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Details to save": {
+   "main": [
+    [
+     {
+      "node": "Save details",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Africa/Casablanca"
+ },
+ "active": false,
+ "pinData": {}
+}

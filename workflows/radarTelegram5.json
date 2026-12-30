@@ -1,0 +1,863 @@
+{
+ "id": "radarTelegram5",
+ "name": "5 - Telegram messages and buttons",
+ "nodes": [
+  {
+   "id": "every-30-seconds",
+   "name": "Every 30 seconds",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    0
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "seconds",
+       "secondsInterval": 30
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "create-settings-table",
+   "name": "Create settings table",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    200,
+    0
+   ],
+   "parameters": {
+    "resource": "table",
+    "operation": "create",
+    "tableName": "radar_settings",
+    "columns": {
+     "column": [
+      {
+       "name": "name",
+       "type": "string"
+      },
+      {
+       "name": "value",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {
+     "createIfNotExists": true
+    }
+   }
+  },
+  {
+   "id": "create-table-if-missing",
+   "name": "Create table if missing",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    400,
+    0
+   ],
+   "parameters": {
+    "resource": "table",
+    "operation": "create",
+    "tableName": "job_offers",
+    "columns": {
+     "column": [
+      {
+       "name": "key",
+       "type": "string"
+      },
+      {
+       "name": "title",
+       "type": "string"
+      },
+      {
+       "name": "company",
+       "type": "string"
+      },
+      {
+       "name": "location",
+       "type": "string"
+      },
+      {
+       "name": "url",
+       "type": "string"
+      },
+      {
+       "name": "source",
+       "type": "string"
+      },
+      {
+       "name": "duration",
+       "type": "string"
+      },
+      {
+       "name": "start_date",
+       "type": "string"
+      },
+      {
+       "name": "skills",
+       "type": "string"
+      },
+      {
+       "name": "reasons",
+       "type": "string"
+      },
+      {
+       "name": "status",
+       "type": "string"
+      },
+      {
+       "name": "found_at",
+       "type": "string"
+      },
+      {
+       "name": "sent",
+       "type": "string"
+      },
+      {
+       "name": "applied_at",
+       "type": "string"
+      },
+      {
+       "name": "followed",
+       "type": "string"
+      },
+      {
+       "name": "score",
+       "type": "number"
+      }
+     ]
+    },
+    "options": {
+     "createIfNotExists": true
+    }
+   },
+   "executeOnce": true
+  },
+  {
+   "id": "get-settings",
+   "name": "Get settings",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    600,
+    0
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "get",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "radar_settings"
+    },
+    "returnAll": true
+   },
+   "alwaysOutputData": true,
+   "executeOnce": true
+  },
+  {
+   "id": "token-ready-",
+   "name": "Token ready?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    800,
+    0
+   ],
+   "parameters": {
+    "jsCode": "// Stops here quietly until you add your bot token in the .env file\nif (!$env.TELEGRAM_BOT_TOKEN) return [];\nconst chat = $input.all().map(i=>i.json).find(r=>r.name==='chat')?.value ?? '';\nreturn [{json:{chat, offset: $getWorkflowStaticData('global').offset ?? 0}}];"
+   }
+  },
+  {
+   "id": "check-telegram",
+   "name": "Check Telegram",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1000,
+    0
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.TELEGRAM_API || 'https://api.telegram.org' }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/getUpdates",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ offset: $json.offset, timeout: 20, allowed_updates: ['message','callback_query'] }) }}",
+    "options": {
+     "timeout": 40000
+    }
+   },
+   "onError": "continueRegularOutput"
+  },
+  {
+   "id": "read-updates",
+   "name": "Read updates",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1200,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const SEND_HOUR = 8;   // your morning message, Morocco time\nconst mem=$getWorkflowStaticData('global'), saved=$('Token ready?').first().json.chat, out=[]; let chat=saved;\nfor (const u of ($input.first().json.result ?? [])) {\n  mem.offset=u.update_id+1;\n  const m=u.message, c=u.callback_query;\n  if (m?.chat?.type==='private') {\n    if (!chat) { chat=String(m.chat.id); out.push({kind:'claim',name:'chat',value:chat}); }   // the first person to write is the owner\n    else if (String(m.chat.id)===chat) out.push({kind:'list',chat,asked:true});\n  }\n  if (c && chat && String(c.message?.chat?.id)===chat) {\n    const p=/^(applied|skipped|followed):(\\d+)$/.exec(c.data??''); if (!p) continue;\n    const row={id:Number(p[2])}; if (p[1]==='followed') row.followed='yes'; else { row.status=p[1]; row.applied_at=p[1]==='applied'?new Date().toISOString():''; }\n    out.push({kind:'button',row,cb:c.id,chat,msg:c.message.message_id,say:{applied:'Marked as applied. Good luck!',skipped:'Skipped',followed:'Marked as followed up'}[p[1]]});\n  }\n}\nconst now=$now.setZone('Africa/Casablanca'), day=now.toFormat('yyyy-MM-dd');\nif (saved && now.hour>=SEND_HOUR && mem.day!==day) { mem.day=day; if(!out.some(o=>o.kind==='list')) out.push({kind:'list',chat:saved,asked:false}); }\nreturn out.map(json=>({json}));"
+   }
+  },
+  {
+   "id": "first-message-",
+   "name": "First message?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1420,
+    -240
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().filter(i => i.json.kind === 'claim');"
+   }
+  },
+  {
+   "id": "remember-my-chat",
+   "name": "Remember my chat",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    1640,
+    -240
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "insert",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "radar_settings"
+    },
+    "columns": {
+     "mappingMode": "defineBelow",
+     "value": {
+      "name": "={{ $json.name }}",
+      "value": "={{ $json.value }}"
+     },
+     "matchingColumns": [],
+     "schema": [
+      {
+       "id": "name",
+       "displayName": "name",
+       "type": "string",
+       "required": false,
+       "defaultMatch": false,
+       "display": true,
+       "canBeUsedToMatch": true
+      },
+      {
+       "id": "value",
+       "displayName": "value",
+       "type": "string",
+       "required": false,
+       "defaultMatch": false,
+       "display": true,
+       "canBeUsedToMatch": true
+      }
+     ]
+    },
+    "options": {}
+   }
+  },
+  {
+   "id": "say-hello",
+   "name": "Say hello",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    1860,
+    -240
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.TELEGRAM_API || 'https://api.telegram.org' }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ chat_id: $json.value, text: 'Hello! I am Job Radar. Every morning I will send you the 5 best new internships. Send me any message to get them now.' }) }}",
+    "options": {
+     "timeout": 40000
+    }
+   },
+   "onError": "continueRegularOutput"
+  },
+  {
+   "id": "button-pressed-",
+   "name": "Button pressed?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1420,
+    0
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().filter(i => i.json.kind === 'button');"
+   }
+  },
+  {
+   "id": "row-to-change",
+   "name": "Row to change",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1640,
+    0
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().map(i => ({json: i.json.row}));"
+   }
+  },
+  {
+   "id": "save-my-answer",
+   "name": "Save my answer",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    1860,
+    0
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "update",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "job_offers"
+    },
+    "matchType": "allConditions",
+    "filters": {
+     "conditions": [
+      {
+       "keyName": "id",
+       "condition": "eq",
+       "keyValue": "={{ $json.id ?? 0 }}"
+      }
+     ]
+    },
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "value": null,
+     "matchingColumns": [],
+     "schema": []
+    },
+    "options": {}
+   },
+   "alwaysOutputData": true
+  },
+  {
+   "id": "button-details",
+   "name": "Button details",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2080,
+    0
+   ],
+   "parameters": {
+    "jsCode": "return $('Button pressed?').all();"
+   }
+  },
+  {
+   "id": "confirm",
+   "name": "Confirm",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2300,
+    -60
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.TELEGRAM_API || 'https://api.telegram.org' }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/answerCallbackQuery",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ callback_query_id: $json.cb, text: $json.say }) }}",
+    "options": {
+     "timeout": 40000
+    }
+   },
+   "onError": "continueRegularOutput"
+  },
+  {
+   "id": "remove-buttons",
+   "name": "Remove buttons",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2300,
+    120
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.TELEGRAM_API || 'https://api.telegram.org' }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/editMessageReplyMarkup",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat, message_id: $json.msg, reply_markup: { inline_keyboard: [[{ text: $json.say, callback_data: 'done' }]] } }) }}",
+    "options": {
+     "timeout": 40000
+    }
+   },
+   "onError": "continueRegularOutput"
+  },
+  {
+   "id": "send-a-list-",
+   "name": "Send a list?",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1420,
+    280
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().filter(i => i.json.kind === 'list').slice(0,1);"
+   }
+  },
+  {
+   "id": "get-offers",
+   "name": "Get offers",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    1640,
+    280
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "get",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "job_offers"
+    },
+    "returnAll": true
+   },
+   "alwaysOutputData": true,
+   "executeOnce": true
+  },
+  {
+   "id": "choose-the-best-5",
+   "name": "Choose the best 5",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    1860,
+    280
+   ],
+   "parameters": {
+    "jsCode": "const plain = s => String(s ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\s+/g,' ').trim();\nconst MAIN = [['morocco','Morocco'],['france','France'],['canada','Canada'],['usa','USA']];\nconst countriesOf = r => { const raw=String(r.location??''), t=plain(raw), c=[];\n  if (/maroc|morocco|casablanca|\\brabat\\b|\\bsale\\b|tanger|tangier|kenitra|marrakech|\\bfes\\b|agadir|meknes|oujda|mohammedia|bouskoura|nouaceur|temara|skhirat|benguerir/.test(t)) c.push('morocco');\n  if (/france|\\bparis\\b(?!, tx)|\\blyon\\b|toulouse|\\blille\\b|marseille|bordeaux|nantes|grenoble|rennes|strasbourg|montpellier|sophia antipolis|la defense/.test(t)) c.push('france');\n  if (/canada|montreal|quebec|toronto|vancouver|ottawa|calgary|edmonton|, (on|qc|bc|ab)\\b/.test(t)) c.push('canada');\n  if (/\\b(usa|u\\.s\\.a?|united states|etats-unis|new york|nyc|san francisco|silicon valley)\\b/.test(t) || /,\\s(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\\b/.test(raw)) c.push('usa');\n  if (!c.length && /\\.ma$|rekrute|emploi-public|marocannonces/.test(plain(r.source))) c.push('morocco');\n  return c.length ? c : ['other']; };\nconst isIntern = r => /(^| · )internship( ·|$)/.test(r.reasons ?? '');\n// The same offer is often listed twice under two company names: keep one\nconst unique = rows => { const m=new Map();\n  for (const r of rows) { const k=plain(r.title)+'|'+plain(r.location), o=m.get(k);\n    if (!o || (o.status==='new' && (r.status!=='new' || String(r.company).length<String(o.company).length))) m.set(k,r); }\n  return [...m.values()]; };\nconst ask=$('Send a list?').first().json, info=new Map($input.all().map(i=>[i.json.key,i.json])), all=unique($('Get offers').all().map(i=>i.json).filter(r=>r.key).map(r=>({...r,d:info.get(r.key)??{}})));\nconst ago=(iso,p,now)=>{ if(!iso) return 'Publication date unknown';\n const T=new Date(iso), tz='Africa/Casablanca', f=o=>new Intl.DateTimeFormat('en-GB',{timeZone:tz,...o}).format(T), m=Math.max(0,Math.floor((now-T)/6e4));\n const n=(v,u)=>v+' '+u+(v===1?'':'s'), day=f({day:'numeric',month:'short',year:'numeric'}), hour=f({hour:'2-digit',minute:'2-digit'});\n const dk=x=>Math.floor(x/864e5), d=p==='day'?Math.max(0,dk(now)-dk(T)):Math.floor(m/1440);\n const long=d<14?n(d,'day'):d<60?n(Math.floor(d/7),'week'):d<730?n(Math.floor(d/30.4),'month'):n(Math.floor(d/365),'year');\n if(p==='day') return 'Published '+(d===0?'today':d===1?'yesterday':long+' ago')+' ('+new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}).format(T)+', the site gives no hour)';\n const a=m<1?'just now':m<60?n(m,'minute')+' ago':m<1440?n(Math.floor(m/60),'hour')+' ago':long+' ago';\n return 'Published '+(p==='hour'&&m>=1?'about ':'')+a+' ('+day+(p==='hour'?', around ':', ')+hour+')'; };\nconst seen=(r,d)=>{ const p=d?.published_at?+new Date(d.published_at):0, f=r.found_at?+new Date(r.found_at):0; if(!p||!f) return '';   // saved before this date: it is a repost\n return f<p-36e5||d.reposted==='yes' ? 'Published again. '+(f<p-36e5?'First found on '+new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Casablanca',day:'numeric',month:'short',year:'numeric'}).format(new Date(f)):'') : ''; };\n// Newest day first, then the best score\nconst step=r=>{const a=r.d.published_at?(Date.now()-new Date(r.d.published_at))/864e5:99; return a<1?0:a<3?1:a<7?2:a<30?3:4;};\nconst order=(a,b)=>step(a)-step(b)||b.score-a.score;\nconst esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n// Internships only: first the best one from each main country, then the best of the rest\nconst pool=all.filter(r=>r.status==='new'&&r.sent!=='yes'&&isIntern(r)).sort(order), fresh=[];\nfor (const [c] of MAIN) { const r=pool.find(r=>!fresh.includes(r)&&countriesOf(r).includes(c)); if (r) fresh.push(r); }\nfor (const r of pool) if (fresh.length<5 && !fresh.includes(r)) fresh.push(r);\nfresh.sort(order);\nconst late=all.filter(r=>r.status==='applied'&&r.followed!=='yes'&&r.applied_at&&Date.now()-new Date(r.applied_at)>=7*864e5).slice(0,5);\nconst out=[], b=(text,callback_data)=>({text,callback_data});\nfor (const r of fresh) out.push({id:r.id,sent:'yes',body:{chat_id:ask.chat,parse_mode:'HTML',link_preview_options:{is_disabled:true},\n  text:'<b>'+r.score+'/100 · '+esc(r.title).slice(0,300)+'</b>\\n'+esc(ago(r.d.published_at,r.d.precision,Date.now()))+'\\n'+(seen(r,r.d)?seen(r,r.d)+'\\n':'')+[r.company,r.location,r.duration].filter(Boolean).map(esc).join(' · ')+'\\n\\n'+esc(r.reasons),\n  reply_markup:{inline_keyboard:[...(/^https?:\\/\\//i.test(r.url)?[[{text:'Open offer',url:r.d.apply_url||r.url}]]:[]),[b('I applied','applied:'+r.id),b('Skip','skipped:'+r.id)]]}}});\nfor (const r of late) out.push({id:r.id,sent:'yes',body:{chat_id:ask.chat,parse_mode:'HTML',text:'<b>Time to follow up:</b> '+esc(r.title)+(r.company?' at '+esc(r.company):''),reply_markup:{inline_keyboard:[[b('I followed up','followed:'+r.id)]]}}});\nif (!out.length && ask.asked) out.push({id:0,sent:'yes',body:{chat_id:ask.chat,text:'No new offers right now. I will write to you when there are some.'}});\nreturn out.map(json=>({json}));"
+   }
+  },
+  {
+   "id": "send-to-telegram",
+   "name": "Send to Telegram",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    2080,
+    280
+   ],
+   "parameters": {
+    "method": "POST",
+    "url": "={{ $env.TELEGRAM_API || 'https://api.telegram.org' }}/bot{{ $env.TELEGRAM_BOT_TOKEN }}/sendMessage",
+    "sendBody": true,
+    "specifyBody": "json",
+    "jsonBody": "={{ JSON.stringify($json.body) }}",
+    "options": {
+     "timeout": 40000
+    }
+   },
+   "onError": "continueRegularOutput"
+  },
+  {
+   "id": "which-were-sent",
+   "name": "Which were sent",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    2300,
+    280
+   ],
+   "parameters": {
+    "jsCode": "return $input.all().map((r,n)=>({ok:r.json.ok,row:$('Choose the best 5').all()[r.pairedItem?.item ?? n].json})).filter(x=>x.ok&&x.row.id).map(x=>({json:{id:x.row.id,sent:'yes'}}));"
+   }
+  },
+  {
+   "id": "mark-as-sent",
+   "name": "Mark as sent",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    2520,
+    280
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "update",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "job_offers"
+    },
+    "matchType": "allConditions",
+    "filters": {
+     "conditions": [
+      {
+       "keyName": "id",
+       "condition": "eq",
+       "keyValue": "={{ $json.id ?? 0 }}"
+      }
+     ]
+    },
+    "columns": {
+     "mappingMode": "autoMapInputData",
+     "value": null,
+     "matchingColumns": [],
+     "schema": []
+    },
+    "options": {}
+   },
+   "alwaysOutputData": true
+  },
+  {
+   "id": "note-5",
+   "name": "Note 5",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    0,
+    -540
+   ],
+   "parameters": {
+    "content": "## Telegram\nWorks once the **.env** file has your bot token. The first person who writes to the bot becomes its owner, and it answers nobody else.\n\nChange the hour in **Read updates**.",
+    "width": 420,
+    "height": 240
+   }
+  },
+  {
+   "id": "create-details-table",
+   "name": "Create details table",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    1740,
+    480
+   ],
+   "parameters": {
+    "resource": "table",
+    "operation": "create",
+    "tableName": "offer_details",
+    "columns": {
+     "column": [
+      {
+       "name": "key",
+       "type": "string"
+      },
+      {
+       "name": "published_at",
+       "type": "string"
+      },
+      {
+       "name": "precision",
+       "type": "string"
+      },
+      {
+       "name": "reposted",
+       "type": "string"
+      },
+      {
+       "name": "apply_url",
+       "type": "string"
+      },
+      {
+       "name": "email",
+       "type": "string"
+      },
+      {
+       "name": "description",
+       "type": "string"
+      }
+     ]
+    },
+    "options": {
+     "createIfNotExists": true
+    }
+   },
+   "executeOnce": true
+  },
+  {
+   "id": "get-details",
+   "name": "Get details",
+   "type": "n8n-nodes-base.dataTable",
+   "typeVersion": 1.1,
+   "position": [
+    1940,
+    480
+   ],
+   "parameters": {
+    "resource": "row",
+    "operation": "get",
+    "dataTableId": {
+     "__rl": true,
+     "mode": "name",
+     "value": "offer_details"
+    },
+    "returnAll": true
+   },
+   "alwaysOutputData": true,
+   "executeOnce": true
+  }
+ ],
+ "connections": {
+  "Every 30 seconds": {
+   "main": [
+    [
+     {
+      "node": "Create settings table",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Create settings table": {
+   "main": [
+    [
+     {
+      "node": "Create table if missing",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Create table if missing": {
+   "main": [
+    [
+     {
+      "node": "Get settings",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Get settings": {
+   "main": [
+    [
+     {
+      "node": "Token ready?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Token ready?": {
+   "main": [
+    [
+     {
+      "node": "Check Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Check Telegram": {
+   "main": [
+    [
+     {
+      "node": "Read updates",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Read updates": {
+   "main": [
+    [
+     {
+      "node": "First message?",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Button pressed?",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Send a list?",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "First message?": {
+   "main": [
+    [
+     {
+      "node": "Remember my chat",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Remember my chat": {
+   "main": [
+    [
+     {
+      "node": "Say hello",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Button pressed?": {
+   "main": [
+    [
+     {
+      "node": "Row to change",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Row to change": {
+   "main": [
+    [
+     {
+      "node": "Save my answer",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Save my answer": {
+   "main": [
+    [
+     {
+      "node": "Button details",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Button details": {
+   "main": [
+    [
+     {
+      "node": "Confirm",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Remove buttons",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Send a list?": {
+   "main": [
+    [
+     {
+      "node": "Get offers",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Get offers": {
+   "main": [
+    [
+     {
+      "node": "Create details table",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Choose the best 5": {
+   "main": [
+    [
+     {
+      "node": "Send to Telegram",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Send to Telegram": {
+   "main": [
+    [
+     {
+      "node": "Which were sent",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Which were sent": {
+   "main": [
+    [
+     {
+      "node": "Mark as sent",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Create details table": {
+   "main": [
+    [
+     {
+      "node": "Get details",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Get details": {
+   "main": [
+    [
+     {
+      "node": "Choose the best 5",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Africa/Casablanca",
+  "saveDataSuccessExecution": "none"
+ },
+ "active": false,
+ "pinData": {}
+}

@@ -1,0 +1,61 @@
+# Job Radar: n8n + a free local AI model (Ollama).
+# Everything runs on your computer, and only your computer can open it.
+name: job-radar
+
+x-n8n: &n8n
+  image: docker.n8n.io/n8nio/n8n:2.49.9
+  environment:
+    GENERIC_TIMEZONE: Africa/Casablanca
+    TZ: Africa/Casablanca
+    N8N_LISTEN_ADDRESS: 0.0.0.0
+    N8N_DIAGNOSTICS_ENABLED: "false"
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"  # lets the Telegram workflow read the bot token
+  env_file:
+    - path: ./.env          # your Telegram bot token, see .env.example
+      required: false
+  volumes:
+    - n8n_data:/home/node/.n8n
+    - ./workflows:/workflows:ro
+    - ./setup.sh:/setup.sh:ro
+
+services:
+  # Runs once before n8n and installs the workflows
+  setup:
+    <<: *n8n
+    restart: "no"
+    entrypoint: ["/bin/sh", "/setup.sh"]
+
+  n8n:
+    <<: *n8n
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # Downloads the AI model once (about 2 GB)
+  model:
+    image: ollama/ollama:latest
+    restart: "no"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "qwen2.5:3b"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+volumes:
+  n8n_data:
+  ollama_data:

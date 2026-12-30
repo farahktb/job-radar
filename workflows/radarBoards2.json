@@ -1,0 +1,381 @@
+{
+ "id": "radarBoards2",
+ "name": "2 - Search public job boards",
+ "nodes": [
+  {
+   "id": "run-now",
+   "name": "Run now",
+   "type": "n8n-nodes-base.manualTrigger",
+   "typeVersion": 1,
+   "position": [
+    0,
+    -100
+   ],
+   "parameters": {}
+  },
+  {
+   "id": "every-6-hours",
+   "name": "Every 6 hours",
+   "type": "n8n-nodes-base.scheduleTrigger",
+   "typeVersion": 1.2,
+   "position": [
+    0,
+    100
+   ],
+   "parameters": {
+    "rule": {
+     "interval": [
+      {
+       "field": "hours",
+       "hoursInterval": 6
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "search-button",
+   "name": "Search button",
+   "type": "n8n-nodes-base.webhook",
+   "typeVersion": 2,
+   "position": [
+    0,
+    300
+   ],
+   "parameters": {
+    "httpMethod": "POST",
+    "path": "search-offers",
+    "responseMode": "responseNode",
+    "options": {}
+   },
+   "webhookId": "intern-search-post"
+  },
+  {
+   "id": "back-to-page",
+   "name": "Back to page",
+   "type": "n8n-nodes-base.respondToWebhook",
+   "typeVersion": 1.1,
+   "position": [
+    220,
+    300
+   ],
+   "parameters": {
+    "respondWith": "redirect",
+    "redirectURL": "http://localhost:5678/webhook/offers?searching=1",
+    "options": {
+     "responseCode": 303
+    }
+   }
+  },
+  {
+   "id": "pages-1-to-5",
+   "name": "Pages 1 to 5",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    220,
+    0
+   ],
+   "parameters": {
+    "jsCode": "return [1,2,3,4,5].map(page => ({json:{page}}));"
+   }
+  },
+  {
+   "id": "get-jobs-from-arbeitnow",
+   "name": "Get jobs from Arbeitnow",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    440,
+    0
+   ],
+   "parameters": {
+    "url": "https://www.arbeitnow.com/api/job-board-api",
+    "sendQuery": true,
+    "queryParameters": {
+     "parameters": [
+      {
+       "name": "page",
+       "value": "={{ $json.page }}"
+      }
+     ]
+    },
+    "options": {
+     "timeout": 60000,
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 2000
+      }
+     }
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "onError": "continueRegularOutput"
+  },
+  {
+   "id": "clean-jobs",
+   "name": "Clean jobs",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    660,
+    0
+   ],
+   "parameters": {
+    "jsCode": "const when=s=>{const n=Number(s); if(!(n>1e9)) return {}; const iso=new Date(n*1000).toISOString(); return {published_at:iso,precision:n%86400===0?'day':'minute'};};\nconst out=[];\nfor (const i of $input.all()) for (const j of (i.json.data ?? [])) out.push({json:{\n  title:j.title, company:j.company_name, location:j.location, url:j.url, remote:j.remote, source:'Arbeitnow', ...when(j.created_at),\n  job_type:(j.job_types??[]).join(' '), skills:(j.tags??[]).join(', '),\n  description:String(j.description??'').replace(/<[^>]+>/g,' ').replace(/&[a-z#0-9]+;/gi,' ').slice(0,6000)}});\nreturn out;"
+   }
+  },
+  {
+   "id": "score-and-save",
+   "name": "Score and save",
+   "type": "n8n-nodes-base.executeWorkflow",
+   "typeVersion": 1.2,
+   "position": [
+    880,
+    0
+   ],
+   "parameters": {
+    "source": "database",
+    "workflowId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "radarScore1"
+    },
+    "workflowInputs": {
+     "mappingMode": "defineBelow",
+     "value": {}
+    },
+    "mode": "once",
+    "options": {}
+   }
+  },
+  {
+   "id": "two-public-lists",
+   "name": "Two public lists",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    220,
+    460
+   ],
+   "parameters": {
+    "jsCode": "const base='https://raw.githubusercontent.com/SimplifyJobs/';\nreturn [{json:{type:'Internship',url:base+'Summer2027-Internships/dev/.github/scripts/listings.json'}},{json:{type:'Job',url:base+'New-Grad-Positions/dev/.github/scripts/listings.json'}}];"
+   }
+  },
+  {
+   "id": "get-usa-and-canada-lists",
+   "name": "Get USA and Canada lists",
+   "type": "n8n-nodes-base.httpRequest",
+   "typeVersion": 4.2,
+   "position": [
+    440,
+    460
+   ],
+   "parameters": {
+    "url": "={{ $json.url }}",
+    "options": {
+     "timeout": 180000,
+     "batching": {
+      "batch": {
+       "batchSize": 1,
+       "batchInterval": 1000
+      }
+     },
+     "response": {
+      "response": {
+       "responseFormat": "text",
+       "outputPropertyName": "data"
+      }
+     }
+    }
+   },
+   "retryOnFail": true,
+   "maxTries": 3,
+   "waitBetweenTries": 5000,
+   "onError": "continueRegularOutput"
+  },
+  {
+   "id": "keep-recent-data-roles",
+   "name": "Keep recent data roles",
+   "type": "n8n-nodes-base.code",
+   "typeVersion": 2,
+   "position": [
+    660,
+    460
+   ],
+   "parameters": {
+    "jsCode": "const when=s=>{const n=Number(s); if(!(n>1e9)) return {}; const iso=new Date(n*1000).toISOString(); return {published_at:iso,precision:n%86400===0?'day':'minute'};};\nconst plain = s => String(s ?? '').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\s+/g,' ').trim();\nconst MAIN = [['morocco','Morocco'],['france','France'],['canada','Canada'],['usa','USA']];\nconst countriesOf = r => { const raw=String(r.location??''), t=plain(raw), c=[];\n  if (/maroc|morocco|casablanca|\\brabat\\b|\\bsale\\b|tanger|tangier|kenitra|marrakech|\\bfes\\b|agadir|meknes|oujda|mohammedia|bouskoura|nouaceur|temara|skhirat|benguerir/.test(t)) c.push('morocco');\n  if (/france|\\bparis\\b(?!, tx)|\\blyon\\b|toulouse|\\blille\\b|marseille|bordeaux|nantes|grenoble|rennes|strasbourg|montpellier|sophia antipolis|la defense/.test(t)) c.push('france');\n  if (/canada|montreal|quebec|toronto|vancouver|ottawa|calgary|edmonton|, (on|qc|bc|ab)\\b/.test(t)) c.push('canada');\n  if (/\\b(usa|u\\.s\\.a?|united states|etats-unis|new york|nyc|san francisco|silicon valley)\\b/.test(t) || /,\\s(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\\b/.test(raw)) c.push('usa');\n  if (!c.length && /\\.ma$|rekrute|emploi-public|marocannonces/.test(plain(r.source))) c.push('morocco');\n  return c.length ? c : ['other']; };\nconst isIntern = r => /(^| · )internship( ·|$)/.test(r.reasons ?? '');\n// The same offer is often listed twice under two company names: keep one\nconst unique = rows => { const m=new Map();\n  for (const r of rows) { const k=plain(r.title)+'|'+plain(r.location), o=m.get(k);\n    if (!o || (o.status==='new' && (r.status!=='new' || String(r.company).length<String(o.company).length))) m.set(k,r); }\n  return [...m.values()]; };\n\nconst DAYS = 45, MAX = {canada:150, usa:60, france:100, morocco:100, other:0};   // newest first, for each country and type\nconst out=[];\n$input.all().forEach((f,n)=>{ let list=[]; try { list=JSON.parse(f.json.data); } catch {}\n  const type=$('Two public lists').all()[f.pairedItem?.item ?? n].json.type, used={};\n  list.filter(j=>j.active && j.is_visible!==false && /data|ai\\/ml/i.test(j.category??'') && j.sponsorship!=='U.S. Citizenship is Required'\n      && Date.now()/1000-j.date_posted < DAYS*86400\n      && !(j.degrees?.length && j.degrees.every(d=>/phd|doctor/i.test(d)))\n      && !/\\b(phd|doctoral)\\b/i.test(j.title)\n      && !(type==='Internship' && j.terms?.length && !j.terms.some(t=>/2027|N\\/A/.test(t))))\n    .sort((a,b)=>b.date_posted-a.date_posted).forEach(j=>{\n      const location=(j.locations??[]).slice(0,6).join('; '), c=countriesOf({location})[0]; if ((used[c]??0)>=(MAX[c]??0)) return; used[c]=(used[c]??0)+1;\n      out.push({json:{title:j.title,company:j.company_name,location,url:j.url,source:'SimplifyJobs list',...when(j.date_posted),job_type:type,start_date:(j.terms??[]).filter(t=>/2027/.test(t)).join(', '),skills:''}});\n    });\n});\nreturn out;"
+   }
+  },
+  {
+   "id": "score-and-save-lists",
+   "name": "Score and save lists",
+   "type": "n8n-nodes-base.executeWorkflow",
+   "typeVersion": 1.2,
+   "position": [
+    880,
+    460
+   ],
+   "parameters": {
+    "source": "database",
+    "workflowId": {
+     "__rl": true,
+     "mode": "id",
+     "value": "radarScore1"
+    },
+    "workflowInputs": {
+     "mappingMode": "defineBelow",
+     "value": {}
+    },
+    "mode": "once",
+    "options": {}
+   }
+  },
+  {
+   "id": "note-2",
+   "name": "Note 2",
+   "type": "n8n-nodes-base.stickyNote",
+   "typeVersion": 1,
+   "position": [
+    0,
+    -400
+   ],
+   "parameters": {
+    "content": "## Free sources, no account\n**Arbeitnow:** public job API, Europe.\n**SimplifyJobs lists on GitHub:** internships and junior jobs in the USA and Canada.\n\nIf one source is down, the other one still runs.",
+    "width": 420,
+    "height": 240
+   }
+  }
+ ],
+ "connections": {
+  "Search button": {
+   "main": [
+    [
+     {
+      "node": "Back to page",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Pages 1 to 5",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Two public lists",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Run now": {
+   "main": [
+    [
+     {
+      "node": "Pages 1 to 5",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Two public lists",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Every 6 hours": {
+   "main": [
+    [
+     {
+      "node": "Pages 1 to 5",
+      "type": "main",
+      "index": 0
+     },
+     {
+      "node": "Two public lists",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Pages 1 to 5": {
+   "main": [
+    [
+     {
+      "node": "Get jobs from Arbeitnow",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Get jobs from Arbeitnow": {
+   "main": [
+    [
+     {
+      "node": "Clean jobs",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Clean jobs": {
+   "main": [
+    [
+     {
+      "node": "Score and save",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Two public lists": {
+   "main": [
+    [
+     {
+      "node": "Get USA and Canada lists",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Get USA and Canada lists": {
+   "main": [
+    [
+     {
+      "node": "Keep recent data roles",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  },
+  "Keep recent data roles": {
+   "main": [
+    [
+     {
+      "node": "Score and save lists",
+      "type": "main",
+      "index": 0
+     }
+    ]
+   ]
+  }
+ },
+ "settings": {
+  "executionOrder": "v1",
+  "timezone": "Africa/Casablanca",
+  "saveDataSuccessExecution": "none"
+ },
+ "active": false,
+ "pinData": {}
+}
